@@ -64,6 +64,15 @@ MODEL_CONFIG = {
     "dots1": {
         "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
     },
+    "ergo": {
+        "min_transformers_version": "5.25.0",
+        PATCH.EXPERTS_DEFUSE: [
+            {
+                "module_class": "transformers.models.ergo.modeling_ergo.ErgoExperts",
+                "forward_impl": "ergo",
+            }
+        ],
+    },
     "ernie4_5_moe": {
         "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
     },

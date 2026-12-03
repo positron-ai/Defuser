@@ -202,6 +202,9 @@ def _build_model_config(case: dict):
         config.first_k_dense_replace = 0
     elif model_type == "deepseek_v32":
         config.mlp_layer_types = ["sparse"] * config.num_hidden_layers
+    elif model_type == "ergo":
+        config.layer_types = ["sliding_attention", "full_attention"]
+        config.mlp_layer_types = ["sparse"] * config.num_hidden_layers
     elif model_type == "ernie4_5_vl_moe":
         config.text_config.moe_intermediate_size = [32, 32]
         config.text_config.rope_parameters = {
@@ -453,6 +456,17 @@ META_MODEL_CASES = [
         "validator": "experts",
         # There are separate experts blocks in the encoder and decoder; seeing
         # both ensures the declarative class-path patch is applied everywhere.
+        "min_targets": 2,
+    },
+    {
+        "model_type": "ergo",
+        "mode": "convert",
+        "model_module": "transformers.models.ergo.modeling_ergo",
+        "model_class": "ErgoForCausalLM",
+        "config_module": "transformers.models.ergo.configuration_ergo",
+        "config_class": "ErgoConfig",
+        "target_class_paths": ("transformers.models.ergo.modeling_ergo.ErgoExperts",),
+        "validator": "nongated_experts",
         "min_targets": 2,
     },
     {

@@ -55,6 +55,7 @@ except ImportError:
 LINEAR_LOOP_IMPL = "linear_loop"
 BATCHED_INPUT_IMPL = "batched_input"
 MUSE_SPARK_IMPL = "muse_spark"
+ERGO_IMPL = "ergo"
 
 # Known expert projection patterns for reference
 # These are used as hints when auto-detection needs to infer projection properties
@@ -244,6 +245,42 @@ def muse_spark_experts_forward(
     return final_hidden_states
 
 
+def ergo_experts_forward(
+    self: nn.Module,
+    hidden_states: torch.Tensor,
+    top_k_index: torch.Tensor,
+    top_k_weights: torch.Tensor,
+) -> torch.Tensor:
+    """Forward for defused Ergo experts, matching transformers' eager ``ErgoExperts``.
+
+    Ergo experts are ungated (``down_proj(act_fn(up_proj(x)))``) and each routed
+    output gets its expert's row of ``post_expert_norm`` before the weighted sum,
+    so every route is expanded to its own row first. The routing weights keep
+    their own dtype (FP32 from the router) through the sum, which is cast back
+    to the input dtype at the end. Index ``num_experts`` is the expert-parallel
+    sentinel: its rows stay zero.
+    """
+    top_k = top_k_index.size(1)
+    if top_k > 1:
+        hidden_states = hidden_states.repeat_interleave(top_k, dim=0)
+    expert_ids = top_k_index.reshape(-1)
+    current_hidden_states = torch.zeros_like(hidden_states)
+    for expert_idx in expert_ids.unique().tolist():
+        if expert_idx >= self.num_experts:
+            continue
+        expert_mask = expert_ids == expert_idx
+        expert = getattr(self, str(expert_idx))
+        current_hidden_states[expert_mask] = expert.down_proj(
+            self.act_fn(expert.up_proj(hidden_states[expert_mask]))
+        )
+    current_hidden_states = self.post_expert_norm(
+        current_hidden_states, expert_ids.clamp_max(self.num_experts - 1)
+    )
+    current_hidden_states = current_hidden_states.view(*top_k_index.shape, hidden_states.shape[-1])
+    final_hidden_states = (current_hidden_states * top_k_weights.unsqueeze(-1)).sum(1)
+    return final_hidden_states.to(hidden_states.dtype)
+
+
 def batched_input_experts_forward(self: nn.Module, hidden_states: torch.Tensor) -> torch.Tensor:
     """Run defused experts for models that feed experts as expert-major input batches.
 
@@ -332,6 +369,10 @@ def _install_instance_forward(module: nn.Module, implementation: str) -> None:
 
     if implementation == MUSE_SPARK_IMPL:
         module.forward = partial(muse_spark_experts_forward, module)
+        return
+
+    if implementation == ERGO_IMPL:
+        module.forward = partial(ergo_experts_forward, module)
         return
 
     raise ValueError(f"Unsupported experts forward implementation: {implementation}")
@@ -873,6 +914,7 @@ def plan_moe_quantization(
             LINEAR_LOOP_IMPL,
             BATCHED_INPUT_IMPL,
             MUSE_SPARK_IMPL,
+            ERGO_IMPL,
         ):
             raise ValueError(
                 f"Unsupported experts forward implementation: {spec['forward_impl']}"

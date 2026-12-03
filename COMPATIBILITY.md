@@ -47,8 +47,8 @@ The GLM4 MoE and Lite replacements accept legacy logits-only routers and newer
 `(logits, weights, indices)` routers. Newer routing weights and choices are used
 directly. DBRX uses hidden-to-FFN gate/up projections and FFN-to-hidden down
 projections, retaining the input shape. The tests compare native and defused
-outputs using identical weights. Muse Spark keeps its dedicated forward and
-BF16/sentinel regression test.
+outputs using identical weights. Muse Spark and Ergo each keep a dedicated
+forward and a BF16/sentinel regression test.
 
 Runtime patching is not transactional: allocation errors or a custom patch error
 can leave a partly modified model. Reports include observed changes on such an
@@ -62,7 +62,7 @@ Run the focused CPU contracts in an isolated environment:
 CUDA_VISIBLE_DEVICES='' HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q \
   tests/test_compatibility.py tests/test_moe_experts_interface.py \
-  tests/test_muse_spark_experts.py
+  tests/test_muse_spark_experts.py tests/test_ergo_experts.py
 ```
 
 The package requests `transformers[torch]` so each selected Transformers release
@@ -70,6 +70,7 @@ enforces its own Torch dependency floor. Exact Torch/CUDA builds remain the
 responsibility of environment locks.
 
 Build a wheel with `python -m build --wheel`. The proposed CPU workflow exercises
-the same contracts across four Transformers versions on Python 3.14, serially
-and with eight pytest workers.
+the same contracts across five Transformers versions on Python 3.14, serially
+and with eight pytest workers. The Ergo tests run on the 5.25.1 row and skip
+on the others.
 Workflow results and local test results have separate validation scopes.

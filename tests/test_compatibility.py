@@ -342,6 +342,8 @@ def test_custom_gate_with_default_metadata_needs_no_act_fn() -> None:
         ("qwen3_moe", "5.12.1", True),
         ("muse_spark", "5.12.1", False),
         ("muse_spark", "5.20.1", True),
+        ("ergo", "5.24.0", False),
+        ("ergo", "5.25.0", True),
     ],
 )
 def test_reports_and_boolean_share_runtime_version_gate(
