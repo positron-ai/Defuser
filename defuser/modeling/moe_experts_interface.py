@@ -272,7 +272,7 @@ def ergo_experts_forward(
         expert = getattr(self, str(expert_idx))
         current_hidden_states[expert_mask] = expert.down_proj(
             self.act_fn(expert.up_proj(hidden_states[expert_mask]))
-        )
+        ).to(current_hidden_states.dtype)
     current_hidden_states = self.post_expert_norm(
         current_hidden_states, expert_ids.clamp_max(self.num_experts - 1)
     )

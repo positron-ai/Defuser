@@ -222,6 +222,43 @@ def test_ergo_experts_edge_routes_match_eager(indices):
 
 
 @torch.no_grad()
+def test_ergo_experts_accept_an_expert_output_of_another_dtype():
+    from transformers.models.ergo.modeling_ergo import ErgoMoE
+
+    class FP32Output(nn.Module):
+        def __init__(self, linear: nn.Module) -> None:
+            super().__init__()
+            self.linear = linear
+
+        def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
+            return self.linear(hidden_states).float()
+
+    torch.manual_seed(0)
+    config = _config()
+    config._experts_implementation = "eager"
+    model = nn.Module()
+    model.config = SimpleNamespace(model_type="ergo")
+    model.mlp = ErgoMoE(config).eval()
+    for parameter in model.mlp.parameters():
+        parameter.normal_(std=0.2)
+    model.mlp.experts.to(torch.bfloat16).post_expert_norm.float()
+    assert convert_model(model)
+    experts = model.mlp.experts
+
+    indices = torch.tensor([[3, 0], [1, 3], [0, 1]])
+    weights = torch.rand(indices.shape)
+    hidden = torch.randn(indices.shape[0], HIDDEN, dtype=torch.bfloat16)
+    expected = experts(hidden, indices, weights)
+
+    # A quantized or autocast Linear can return another dtype than its input's.
+    expert = getattr(experts, "3")
+    expert.down_proj = FP32Output(expert.down_proj)
+    actual = experts(hidden, indices, weights)
+    assert actual.dtype == hidden.dtype
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+
+
+@torch.no_grad()
 def test_ergo_second_conversion_is_a_no_op():
     model = _tiny_model()
     assert convert_model(model)
