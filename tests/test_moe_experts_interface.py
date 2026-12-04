@@ -23,6 +23,7 @@ from defuser.modeling.moe_experts_interface import (
     _detect_expert_projections,
     _unfuse_experts_weights_inplace,
 )
+from defuser.model_registry import MODEL_CONFIG, PATCH
 
 
 class _UnknownExpertsWithLossProperty(nn.Module):
@@ -296,3 +297,14 @@ torch.testing.assert_close(actual, expected)
             "PYTHONPATH": str(Path(defuser.__file__).resolve().parents[1]),
         },
     )
+
+
+def test_flint_registry_defuses_stacked_expert_weights() -> None:
+    specs = MODEL_CONFIG["flint"][PATCH.EXPERTS_DEFUSE]
+
+    assert specs == [
+        {
+            "module_class": "transformers.models.flint.modeling_flint.FlintExperts",
+            "forward_impl": "linear_loop",
+        }
+    ]

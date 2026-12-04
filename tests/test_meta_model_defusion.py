@@ -10,6 +10,7 @@ from importlib import import_module
 import pytest
 import torch
 
+from decoder_expert_cases import DECODER_EXPERT_CASES
 from defuser import convert_model, replace_fused_blocks
 from defuser.model_registry import MODEL_CONFIG
 
@@ -183,11 +184,25 @@ def _build_model_config(case: dict):
             eoi_token_id=126,
         )
 
-    config = config_cls()
+    if case["model_type"] in {"dots3_note", "dots3_note_text"}:
+        # The released config overrides head widths per layer. Construct an
+        # explicit homogeneous tiny decoder so the structural test can resize it.
+        tiny_text = {"per_layer_config": {}, "num_hidden_layers": 2, "mlp_layer_types": ["sparse", "sparse"]}
+        if case["model_type"] == "dots3_note":
+            text_cls = _load(case["config_module"], "Dots3NoteTextConfig")
+            return config_cls(text_config=text_cls(**tiny_text))
+        config = config_cls(**tiny_text)
+    else:
+        config = config_cls()
     _mutate_common_config_tree(config)
 
     model_type = case["model_type"]
-    if model_type == "dbrx":
+    if model_type in {"beam", "mellum", "axk1"}:
+        config.mlp_layer_types = ["sparse"] * config.num_hidden_layers
+        config.layer_types = ["full_attention"] * config.num_hidden_layers
+        if model_type == "axk1":
+            config.first_k_dense_replace = 0
+    elif model_type == "dbrx":
         config.max_seq_len = 64
         config.resid_pdrop = 0.0
         config.emb_pdrop = 0.0
@@ -200,7 +215,14 @@ def _build_model_config(case: dict):
         config.ffn_config.ffn_act_fn = {"name": "silu"}
     elif model_type == "deepseek_v3":
         config.first_k_dense_replace = 0
+    elif model_type == "bailing_hybrid":
+        # The default config keeps the first layers dense, so the routed
+        # experts would not be constructed. Force every tiny layer onto MoE.
+        config.first_k_dense_replace = 0
+        config.mlp_layer_types = ["sparse"] * config.num_hidden_layers
     elif model_type == "deepseek_v32":
+        config.mlp_layer_types = ["sparse"] * config.num_hidden_layers
+    elif model_type == "ergo":
         config.mlp_layer_types = ["sparse"] * config.num_hidden_layers
     elif model_type == "ernie4_5_vl_moe":
         config.text_config.moe_intermediate_size = [32, 32]
@@ -227,6 +249,9 @@ def _build_model_config(case: dict):
         config.layer_types = ["attention", "attention"]
         config.shared_intermediate_size = 64
         config.mamba_n_heads = 8
+    elif model_type == "granitemoe_swa":
+        config.layer_types = ["full_attention", "sliding_attention"]
+        config.shared_intermediate_size = 32
     elif model_type == "jamba":
         # Keep this meta-structure test on the attention path. The mamba path
         # lazy-loads optional hub kernels during construction, which is outside
@@ -238,6 +263,16 @@ def _build_model_config(case: dict):
     elif model_type == "lfm2_moe":
         config.layer_types = ["full_attention", "short_conv"]
         config.num_dense_layers = 0
+    elif model_type == "kimi_k25":
+        # The DeepSeek-V3 text backbone starts with dense layers; force every
+        # tiny layer onto the routed-expert path.
+        config.text_config.first_k_dense_replace = 0
+    elif model_type == "kimi_linear":
+        config.mlp_layer_types = ["sparse"] * config.num_hidden_layers
+    elif model_type == "mimo_v2_flash":
+        config.mlp_layer_types = ["dense", "sparse"]
+    elif model_type == "unlimited_ocr":
+        config.text_config.mlp_layer_types = ["sparse"] * config.text_config.num_hidden_layers
     elif model_type == "laguna":
         config.layer_types = ["full_attention"] * config.num_hidden_layers
         config.mlp_layer_types = ["dense"] + ["sparse"] * (config.num_hidden_layers - 1)
@@ -337,7 +372,11 @@ def _validate_defused_module(case: dict, module) -> None:
         assert hasattr(module, "0")
         assert hasattr(getattr(module, "0"), "gate_proj")
         assert not hasattr(module, "gate_up_proj")
-        assert any(hasattr(getattr(module, str(idx)), "identity") for idx in range(module.num_experts))
+        if hasattr(module, "total_experts"):
+            assert any(hasattr(getattr(module, str(idx)), "identity") for idx in range(module.total_experts))
+        else:
+            assert module.num_experts == module.config.n_routed_experts
+            assert not hasattr(module, str(module.num_experts))
         _assert_meta_parameters(getattr(module, "0"))
         return
 
@@ -354,6 +393,68 @@ def _validate_defused_module(case: dict, module) -> None:
 
 
 META_MODEL_CASES = [
+    {
+        "model_type": "aria_text",
+        "mode": "convert",
+        "model_module": "transformers.models.aria.modeling_aria",
+        "model_class": "AriaTextForCausalLM",
+        "config_module": "transformers.models.aria.configuration_aria",
+        "config_class": "AriaTextConfig",
+        "target_class_paths": ("transformers.models.aria.modeling_aria.AriaExperts",),
+        "validator": "experts",
+    },
+    {
+        "model_type": "axk1",
+        "mode": "convert",
+        "model_module": "transformers.models.axk1.modeling_axk1",
+        "model_class": "AXK1ForCausalLM",
+        "config_module": "transformers.models.axk1.configuration_axk1",
+        "config_class": "AXK1Config",
+        "target_class_paths": ("transformers.models.axk1.modeling_axk1.AXK1Experts",),
+        "validator": "experts",
+    },
+    {
+        "model_type": "beam",
+        "mode": "convert",
+        "model_module": "transformers.models.beam.modeling_beam",
+        "model_class": "BeamForCausalLM",
+        "config_module": "transformers.models.beam.configuration_beam",
+        "config_class": "BeamConfig",
+        "target_class_paths": ("transformers.models.beam.modeling_beam.BeamExperts",),
+        "validator": "experts",
+    },
+    {
+        "model_type": "mellum",
+        "mode": "convert",
+        "model_module": "transformers.models.mellum.modeling_mellum",
+        "model_class": "MellumForCausalLM",
+        "config_module": "transformers.models.mellum.configuration_mellum",
+        "config_class": "MellumConfig",
+        "target_class_paths": ("transformers.models.mellum.modeling_mellum.MellumExperts",),
+        "validator": "experts",
+    },
+    {
+        "model_type": "afmoe",
+        "mode": "convert",
+        "model_module": "transformers.models.afmoe.modeling_afmoe",
+        "model_class": "AfmoeForCausalLM",
+        "config_module": "transformers.models.afmoe.configuration_afmoe",
+        "config_class": "AfmoeConfig",
+        "target_class_paths": ("transformers.models.afmoe.modeling_afmoe.AfmoeExperts",),
+        "validator": "experts",
+    },
+    {
+        "model_type": "bailing_hybrid",
+        "mode": "convert",
+        "model_module": "transformers.models.bailing_hybrid.modeling_bailing_hybrid",
+        "model_class": "BailingHybridForCausalLM",
+        "config_module": "transformers.models.bailing_hybrid.configuration_bailing_hybrid",
+        "config_class": "BailingHybridConfig",
+        "target_class_paths": (
+            "transformers.models.bailing_hybrid.modeling_bailing_hybrid.BailingHybridExperts",
+        ),
+        "validator": "experts",
+    },
     {
         "model_type": "axk2",
         "mode": "convert",
@@ -453,6 +554,17 @@ META_MODEL_CASES = [
         "validator": "experts",
         # There are separate experts blocks in the encoder and decoder; seeing
         # both ensures the declarative class-path patch is applied everywhere.
+        "min_targets": 2,
+    },
+    {
+        "model_type": "ergo",
+        "mode": "convert",
+        "model_module": "transformers.models.ergo.modeling_ergo",
+        "model_class": "ErgoForCausalLM",
+        "config_module": "transformers.models.ergo.configuration_ergo",
+        "config_class": "ErgoConfig",
+        "target_class_paths": ("transformers.models.ergo.modeling_ergo.ErgoExperts",),
+        "validator": "nongated_experts",
         "min_targets": 2,
     },
     {
@@ -648,6 +760,17 @@ META_MODEL_CASES = [
         "min_targets": 4,
     },
     {
+        "model_type": "granitemoe_swa",
+        "mode": "convert",
+        "model_module": "transformers.models.granitemoe_swa.modeling_granitemoe_swa",
+        "model_class": "GraniteMoeSWAForCausalLM",
+        "config_module": "transformers.models.granitemoe_swa.configuration_granitemoe_swa",
+        "config_class": "GraniteMoeSWAConfig",
+        "target_class_paths": ("transformers.models.granitemoe_swa.modeling_granitemoe_swa.GraniteMoeSWAExperts",),
+        "validator": "experts",
+        "min_targets": 2,
+    },
+    {
         "model_type": "granitemoeshared",
         "mode": "convert",
         "model_module": "transformers.models.granitemoeshared.modeling_granitemoeshared",
@@ -692,6 +815,27 @@ META_MODEL_CASES = [
         "min_targets": 4,
     },
     {
+        "model_type": "kimi_k25",
+        "mode": "convert",
+        "model_module": "transformers.models.kimi_k25.modeling_kimi_k25",
+        "model_class": "Kimi_K25ForConditionalGeneration",
+        "config_module": "transformers.models.kimi_k25.configuration_kimi_k25",
+        "config_class": "Kimi_K25Config",
+        "target_class_paths": ("transformers.models.deepseek_v3.modeling_deepseek_v3.DeepseekV3Experts",),
+        "validator": "experts",
+        "min_targets": 2,
+    },
+    {
+        "model_type": "kimi_linear",
+        "mode": "convert",
+        "model_module": "transformers.models.kimi_linear.modeling_kimi_linear",
+        "model_class": "KimiLinearForCausalLM",
+        "config_module": "transformers.models.kimi_linear.configuration_kimi_linear",
+        "config_class": "KimiLinearConfig",
+        "target_class_paths": ("transformers.models.kimi_linear.modeling_kimi_linear.KimiLinearExperts",),
+        "validator": "experts",
+    },
+    {
         "model_type": "laguna",
         "mode": "convert",
         "model_module": "transformers.models.laguna.modeling_laguna",
@@ -733,6 +877,16 @@ META_MODEL_CASES = [
         "target_class_paths": ("transformers.models.longcat_flash.modeling_longcat_flash.LongcatFlashExperts",),
         "validator": "longcat",
         "min_targets": 2,
+    },
+    {
+        "model_type": "mimo_v2_flash",
+        "mode": "convert",
+        "model_module": "transformers.models.mimo_v2_flash.modeling_mimo_v2_flash",
+        "model_class": "MiMoV2FlashForCausalLM",
+        "config_module": "transformers.models.mimo_v2_flash.configuration_mimo_v2_flash",
+        "config_class": "MiMoV2FlashConfig",
+        "target_class_paths": ("transformers.models.mimo_v2_flash.modeling_mimo_v2_flash.MiMoV2FlashExperts",),
+        "validator": "experts",
     },
     {
         "model_type": "minimax",
@@ -966,6 +1120,16 @@ META_MODEL_CASES = [
         "min_targets": 2,
     },
     {
+        "model_type": "unlimited_ocr",
+        "mode": "convert",
+        "model_module": "transformers.models.unlimited_ocr.modeling_unlimited_ocr",
+        "model_class": "UnlimitedOcrForConditionalGeneration",
+        "config_module": "transformers.models.unlimited_ocr.configuration_unlimited_ocr",
+        "config_class": "UnlimitedOcrConfig",
+        "target_class_paths": ("transformers.models.unlimited_ocr.modeling_unlimited_ocr.UnlimitedOcrTextExperts",),
+        "validator": "experts",
+    },
+    {
         "model_type": "zamba2",
         "mode": "convert",
         "model_module": "transformers.models.zamba2.modeling_zamba2",
@@ -976,6 +1140,21 @@ META_MODEL_CASES = [
         "validator": "dense_split",
     },
 ]
+
+
+for model_type, family, name, experts in DECODER_EXPERT_CASES:
+    family_module = f"transformers.models.{family}"
+    model_module = f"{family_module}.modeling_{family}"
+    META_MODEL_CASES.append({
+        "model_type": model_type,
+        "mode": "convert",
+        "model_module": model_module,
+        "model_class": name + "Model",
+        "config_module": f"{family_module}.configuration_{family}",
+        "config_class": name + "Config",
+        "target_class_paths": (f"{model_module}.{experts}",),
+        "validator": "experts",
+    })
 
 
 def test_meta_model_cases_cover_registered_public_models():

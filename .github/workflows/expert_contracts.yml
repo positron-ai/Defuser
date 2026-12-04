@@ -7,6 +7,7 @@ on:
       - 'tests/test_compatibility.py'
       - 'tests/test_moe_experts_interface.py'
       - 'tests/test_muse_spark_experts.py'
+      - 'tests/test_ergo_experts.py'
       - 'pyproject.toml'
       - '.github/workflows/expert_contracts.yml'
   workflow_dispatch:
@@ -21,7 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         python: ['3.14']
-        transformers: ['5.12.1', '5.15.1', '5.16.1', '5.20.1']
+        transformers: ['5.12.1', '5.15.1', '5.16.1', '5.20.1', '5.25.1', '5.26.0']
     env:
       CUDA_VISIBLE_DEVICES: ''
       HF_HUB_OFFLINE: '1'
@@ -41,7 +42,7 @@ jobs:
       - name: Test expert contracts
         run: |
           mkdir -p "$RUNNER_TEMP/defuser-contracts"
-          cp tests/test_compatibility.py tests/test_moe_experts_interface.py tests/test_muse_spark_experts.py "$RUNNER_TEMP/defuser-contracts/"
+          cp tests/test_compatibility.py tests/test_moe_experts_interface.py tests/test_muse_spark_experts.py tests/test_ergo_experts.py "$RUNNER_TEMP/defuser-contracts/"
           cd "$RUNNER_TEMP/defuser-contracts"
-          python -m pytest -q -c /dev/null test_compatibility.py test_moe_experts_interface.py test_muse_spark_experts.py
-          python -m pytest -q -c /dev/null -p xdist.plugin -n 8 test_compatibility.py test_moe_experts_interface.py test_muse_spark_experts.py
+          python -m pytest -q -c /dev/null test_compatibility.py test_moe_experts_interface.py test_muse_spark_experts.py test_ergo_experts.py
+          python -m pytest -q -c /dev/null -p xdist.plugin -n 8 test_compatibility.py test_moe_experts_interface.py test_muse_spark_experts.py test_ergo_experts.py

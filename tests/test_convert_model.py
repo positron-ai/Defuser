@@ -9,7 +9,18 @@ import torch
 from safetensors.torch import save_file
 from torch import nn
 from transformers.core_model_loading import WeightConverter
+from transformers.models.afmoe.configuration_afmoe import AfmoeConfig
+from transformers.models.afmoe.modeling_afmoe import AfmoeExperts, AfmoeForCausalLM
+from transformers.models.bailing_hybrid.configuration_bailing_hybrid import BailingHybridConfig
+from transformers.models.bailing_hybrid.modeling_bailing_hybrid import (
+    BailingHybridExperts,
+    BailingHybridForCausalLM,
+)
 from transformers.models.glm4_moe.modeling_glm4_moe import Glm4MoeConfig, Glm4MoeForCausalLM, Glm4MoeMoE
+from transformers.models.kimi_linear.configuration_kimi_linear import KimiLinearConfig
+from transformers.models.kimi_linear.modeling_kimi_linear import KimiLinearForCausalLM
+from transformers.models.mimo_v2_flash.configuration_mimo_v2_flash import MiMoV2FlashConfig
+from transformers.models.mimo_v2_flash.modeling_mimo_v2_flash import MiMoV2FlashForCausalLM
 from transformers.models.glm4_moe_lite.configuration_glm4_moe_lite import Glm4MoeLiteConfig
 from transformers.models.glm4_moe_lite.modeling_glm4_moe_lite import (
     Glm4MoeLiteForCausalLM,
@@ -82,6 +93,53 @@ def _tiny_moe_config(config_cls, num_hidden_layers: int=1):
         num_experts=4,
         num_experts_per_tok=2,
         vocab_size=128,
+    )
+
+
+def _tiny_afmoe_config(num_hidden_layers: int = 1):
+    return AfmoeConfig(
+        num_hidden_layers=num_hidden_layers,
+        # Keep every layer on the MoE path so the routed experts are present.
+        num_dense_layers=0,
+        hidden_size=64,
+        intermediate_size=128,
+        moe_intermediate_size=32,
+        num_attention_heads=4,
+        num_key_value_heads=4,
+        head_dim=16,
+        num_experts=4,
+        num_experts_per_tok=2,
+        num_shared_experts=2,
+        vocab_size=128,
+        max_position_embeddings=64,
+        pad_token_id=0,
+        bos_token_id=1,
+        eos_token_id=2,
+    )
+
+
+def _tiny_bailing_hybrid_config(num_hidden_layers: int = 2):
+    return BailingHybridConfig(
+        num_hidden_layers=num_hidden_layers,
+        # Keep every layer on the MoE path so the routed experts are present.
+        first_k_dense_replace=0,
+        layer_types=(
+            ["linear_attention", "full_attention"] * ((num_hidden_layers + 1) // 2)
+        )[:num_hidden_layers],
+        hidden_size=64,
+        intermediate_size=128,
+        moe_intermediate_size=32,
+        num_attention_heads=4,
+        num_key_value_heads=4,
+        head_dim=16,
+        num_local_experts=4,
+        num_experts_per_tok=2,
+        n_shared_experts=2,
+        vocab_size=128,
+        max_position_embeddings=64,
+        pad_token_id=0,
+        bos_token_id=1,
+        eos_token_id=2,
     )
 
 
@@ -244,6 +302,49 @@ def _tiny_glm4_moe_config():
         eos_token_id=2,
         head_dim=16,
         first_k_dense_replace=-1,  # Ensure that the first layer is Glm4MoeMoE.
+    )
+
+
+def _tiny_kimi_linear_config():
+    return KimiLinearConfig(
+        vocab_size=64,
+        hidden_size=32,
+        intermediate_size=48,
+        moe_intermediate_size=16,
+        num_hidden_layers=2,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        head_dim=8,
+        num_experts=4,
+        num_experts_per_tok=2,
+        linear_num_key_heads=2,
+        linear_num_value_heads=4,
+        linear_key_head_dim=8,
+        linear_value_head_dim=8,
+        linear_conv_kernel_dim=4,
+        pad_token_id=0,
+        bos_token_id=1,
+        eos_token_id=2,
+    )
+
+
+def _tiny_mimo_v2_flash_config():
+    return MiMoV2FlashConfig(
+        vocab_size=64,
+        hidden_size=32,
+        intermediate_size=48,
+        moe_intermediate_size=16,
+        num_hidden_layers=2,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        head_dim=8,
+        n_routed_experts=4,
+        num_experts_per_tok=2,
+        layer_types=["full_attention", "sliding_attention"],
+        mlp_layer_types=["dense", "sparse"],
+        pad_token_id=0,
+        bos_token_id=1,
+        eos_token_id=2,
     )
 
 
@@ -1139,6 +1240,180 @@ def test_glm4_moe_lite_defused_forward_matches_fused_math():
         hidden_states,
     )
 
+
+@pytest.mark.parametrize(
+    ("config_factory", "block_cls"),
+    [
+        (_tiny_glm4_moe_config, LinearGlm4MoeMoE),
+        (lambda: _tiny_moe_config(Glm4MoeLiteConfig), LinearGlm4MoeLiteMoE),
+    ],
+)
+def test_glm4_route_tokens_accepts_tuple_and_tensor_equivalently(config_factory, block_cls):
+    """Transformers 5.22 routers return ``(logits, weights, indices)``.
+
+    The replacement block must unwrap the tuple while keeping Defuser's grouped
+    top-k routing math identical to the plain-logits path.
+    """
+
+    config = config_factory()
+    block = block_cls(config).eval()
+    hidden_states = torch.randn(2, 3, config.hidden_size, dtype=torch.float32)
+    with torch.no_grad():
+        router_output = block.gate(hidden_states)
+    logits = router_output[0] if isinstance(router_output, tuple) else router_output
+
+    with torch.no_grad():
+        tuple_indices, tuple_weights = block.route_tokens_to_experts((logits, None, None))
+        tensor_indices, tensor_weights = block.route_tokens_to_experts(logits)
+
+    torch.testing.assert_close(tuple_indices, tensor_indices, rtol=0, atol=0)
+    torch.testing.assert_close(tuple_weights, tensor_weights, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize(
+    ("model_type", "config_factory", "model_cls"),
+    [
+        ("glm4_moe", _tiny_glm4_moe_config, Glm4MoeForCausalLM),
+        (
+            "glm4_moe_lite",
+            lambda: _tiny_moe_config(Glm4MoeLiteConfig, num_hidden_layers=2),
+            Glm4MoeLiteForCausalLM,
+        ),
+    ],
+)
+def test_defused_glm4_model_forward_accepts_router_tuple(model_type, config_factory, model_cls):
+    """The installed Transformers router return shape must not crash a defused model."""
+
+    replace_fused_blocks(model_type)
+    model = model_cls(config_factory()).eval()
+    input_ids = torch.tensor([[1, 2, 3, 4]])
+
+    with torch.no_grad():
+        logits = model(input_ids=input_ids).logits
+
+    assert logits.shape == (1, 4, model.config.vocab_size)
+    assert torch.isfinite(logits).all()
+
+
+@pytest.mark.parametrize(
+    "model_type", ["kimi_k25", "kimi_linear", "mimo_v2_flash", "unlimited_ocr", "inkling2_loop"]
+)
+def test_native_moe_model_types_are_registered(model_type):
+    """Native Transformers MoE backbones must not fall through the registry.
+
+    Without a registry entry ``convert_model()`` returns False and the routed
+    experts stay fused as 3-D parameters, so downstream quantizers silently
+    leave them in the source dtype.
+    """
+
+    assert model_type in MODEL_CONFIG
+    assert MODEL_CONFIG[model_type]["min_transformers_version"] == MIN_SUPPORTED_TRANSFORMERS_VERSION
+
+
+@pytest.mark.parametrize(
+    ("model_type", "config_factory", "model_cls"),
+    [
+        ("kimi_linear", _tiny_kimi_linear_config, KimiLinearForCausalLM),
+        ("mimo_v2_flash", _tiny_mimo_v2_flash_config, MiMoV2FlashForCausalLM),
+    ],
+)
+def test_native_moe_defusion_preserves_forward(model_type, config_factory, model_cls):
+    """Registering a native MoE type must defuse it without changing the output."""
+
+    model = model_cls(config_factory()).eval()
+    input_ids = torch.tensor([[1, 2, 3, 4]])
+
+    with torch.no_grad():
+        expected = model(input_ids=input_ids, use_cache=False).logits
+
+    assert convert_model(model, cleanup_original=False) is True
+
+    experts = [module for name, module in model.named_modules() if name.endswith(".mlp.experts")]
+    assert experts, f"{model_type}: no routed-expert containers found"
+    assert hasattr(experts[0], "0")
+    assert hasattr(experts[0].get_submodule("0"), "gate_proj")
+    assert not hasattr(experts[0], "gate_up_proj")
+
+    with torch.no_grad():
+        actual = model(input_ids=input_ids, use_cache=False).logits
+
+    torch.testing.assert_close(actual, expected, atol=1e-6, rtol=0)
+
+
+def test_inkling2_loop_experts_defuse_preserves_forward():
+    """Inkling 2 Mini routed experts are 3-D parameters that must be expanded.
+
+    The implementation only exists on the open huggingface/transformers#51050
+    branch, so this test skips with a precise reason on a released Transformers
+    that has no ``inkling2_loop`` module.
+    """
+
+    modeling = pytest.importorskip(
+        "transformers.models.inkling2_loop.modeling_inkling2_loop",
+        reason="Inkling2Loop only exists on the open huggingface/transformers#51050 branch.",
+    )
+    configuration = pytest.importorskip(
+        "transformers.models.inkling2_loop.configuration_inkling2_loop",
+        reason="Inkling2Loop only exists on the open huggingface/transformers#51050 branch.",
+    )
+
+    torch.manual_seed(0)
+    config = configuration.Inkling2LoopConfig(
+        text_config={
+            "hidden_size": 32,
+            "num_hidden_layers": 4,
+            "num_attention_heads": 2,
+            "num_key_value_heads": 1,
+            "head_dim": 8,
+            "intermediate_size": 16,
+            "n_routed_experts": 3,
+            "num_experts_per_tok": 2,
+            "moe_intermediate_size": 8,
+            "vocab_size": 64,
+            "unpadded_vocab_size": 64,
+            "n_layers_per_attn_res_block": 2,
+            "d_rel": 2,
+            "rel_extent": 4,
+            "sliding_window_size": 4,
+            "loop_config": {"core_start": 2, "core_end": 4, "num_passes": 2, "gate_rank": 4},
+        },
+        vision_config={
+            "hidden_size": 16,
+            "num_hidden_layers": 1,
+            "num_attention_heads": 2,
+            "projection_hidden_dim": 16,
+            "text_hidden_size": 32,
+        },
+    )
+    model = modeling.Inkling2LoopForConditionalGeneration(config).eval()
+    input_ids = torch.tensor([[1, 2, 3, 4, 5]])
+
+    with torch.no_grad():
+        expected = model(input_ids=input_ids, use_cache=False).logits
+
+    containers = [module for name, module in model.named_modules() if name.endswith(".mlp.experts")]
+    assert len(containers) == config.text_config.num_hidden_layers
+    assert all(hasattr(container, "gate_up_proj") for container in containers)
+
+    assert convert_model(model, cleanup_original=False) is True
+
+    containers = [module for name, module in model.named_modules() if name.endswith(".mlp.experts")]
+    assert len(containers) == config.text_config.num_hidden_layers
+    for container in containers:
+        assert not hasattr(container, "gate_up_proj")
+        assert not hasattr(container, "down_proj")
+        for index in range(config.text_config.n_routed_experts):
+            expert = container.get_submodule(str(index))
+            assert isinstance(expert.gate_proj, nn.Linear)
+            assert isinstance(expert.up_proj, nn.Linear)
+            assert isinstance(expert.down_proj, nn.Linear)
+
+    with torch.no_grad():
+        actual = model(input_ids=input_ids, use_cache=False).logits
+
+    torch.testing.assert_close(actual, expected, atol=1e-6, rtol=0)
+
+
 def test_glm4v_checkpoint_mapping_splits_gate_up_proj():
     from defuser.defuser import get_checkpoint_conversion_mapping
 
@@ -1252,6 +1527,160 @@ def test_gpt_oss_split_forward_matches_fused_math():
 
     # The split experts path should exactly reproduce the original fused experts math.
     torch.testing.assert_close(actual, expected)
+
+
+def test_afmoe_registry_and_defusion():
+    from defuser.modeling.moe_experts_interface import linear_loop_experts_forward
+
+    assert MODEL_CONFIG["afmoe"][PATCH.EXPERTS_DEFUSE] == [
+        {
+            "module_class": "transformers.models.afmoe.modeling_afmoe.AfmoeExperts",
+            "forward_impl": "linear_loop",
+        }
+    ]
+
+    model = AfmoeForCausalLM(_tiny_afmoe_config())
+    assert model.config.model_type == "afmoe"
+
+    experts = model.model.layers[0].mlp.experts
+    assert isinstance(experts, AfmoeExperts)
+    num_experts = model.config.num_experts
+    hidden_dim = model.config.hidden_size
+    intermediate_dim = model.config.moe_intermediate_size
+    assert tuple(experts.gate_up_proj.shape) == (num_experts, 2 * intermediate_dim, hidden_dim)
+    assert tuple(experts.down_proj.shape) == (num_experts, hidden_dim, intermediate_dim)
+
+    expected_gate = experts.gate_up_proj[0, :intermediate_dim, :].clone()
+    expected_up = experts.gate_up_proj[0, intermediate_dim:, :].clone()
+    expected_down = experts.down_proj[0, :, :].clone()
+
+    converted = convert_model(model, cleanup_original=False, max_layers=1)
+    assert converted
+
+    experts = model.model.layers[0].mlp.experts
+    assert isinstance(experts, AfmoeExperts)
+    assert not hasattr(experts, "gate_up_proj")
+    assert not hasattr(experts, "down_proj")
+    assert experts.forward.func is linear_loop_experts_forward
+
+    containers = [name for name, _ in experts.named_children() if name.isdigit()]
+    assert sorted(containers, key=int) == [str(idx) for idx in range(num_experts)]
+
+    expert0 = getattr(experts, "0")
+    assert isinstance(expert0.gate_proj, nn.Linear)
+    assert isinstance(expert0.up_proj, nn.Linear)
+    assert isinstance(expert0.down_proj, nn.Linear)
+
+    torch.testing.assert_close(expert0.gate_proj.weight, expected_gate)
+    torch.testing.assert_close(expert0.up_proj.weight, expected_up)
+    torch.testing.assert_close(expert0.down_proj.weight, expected_down)
+
+
+def test_afmoe_split_forward_matches_fused_math():
+    model = AfmoeForCausalLM(_tiny_afmoe_config())
+    fused_experts = model.model.layers[0].mlp.experts
+    assert isinstance(fused_experts, AfmoeExperts)
+
+    input_ids = torch.randint(0, model.config.vocab_size, (2, 7))
+    hidden_states = torch.randn(5, model.config.hidden_size, dtype=torch.float32)
+    top_k_index = torch.randint(0, model.config.num_experts, (hidden_states.size(0), 2))
+    top_k_weights = torch.rand((hidden_states.size(0), 2), dtype=hidden_states.dtype)
+
+    with torch.no_grad():
+        expected_experts = fused_experts(hidden_states, top_k_index, top_k_weights)
+        expected_logits = model(input_ids).logits
+
+    converted = convert_model(model, cleanup_original=False, max_layers=1)
+    assert converted
+
+    split_experts = model.model.layers[0].mlp.experts
+    _assert_unfused_expert_module(split_experts)
+    with torch.no_grad():
+        actual_experts = split_experts(hidden_states, top_k_index, top_k_weights)
+        actual_logits = model(input_ids).logits
+
+    # The defused linear_loop path should reproduce the original fused experts math.
+    torch.testing.assert_close(actual_experts, expected_experts, atol=1e-5, rtol=1e-5)
+    torch.testing.assert_close(actual_logits, expected_logits, atol=1e-5, rtol=1e-5)
+
+
+def test_bailing_hybrid_registry_and_defusion():
+    from defuser.modeling.moe_experts_interface import linear_loop_experts_forward
+
+    assert MODEL_CONFIG["bailing_hybrid"][PATCH.EXPERTS_DEFUSE] == [
+        {
+            "module_class": (
+                "transformers.models.bailing_hybrid.modeling_bailing_hybrid."
+                "BailingHybridExperts"
+            ),
+            "forward_impl": "linear_loop",
+        }
+    ]
+
+    model = BailingHybridForCausalLM(_tiny_bailing_hybrid_config())
+    assert model.config.model_type == "bailing_hybrid"
+
+    experts = model.model.layers[0].mlp.experts
+    assert isinstance(experts, BailingHybridExperts)
+    num_experts = model.config.num_local_experts
+    hidden_dim = model.config.hidden_size
+    intermediate_dim = model.config.moe_intermediate_size
+    assert tuple(experts.gate_up_proj.shape) == (num_experts, 2 * intermediate_dim, hidden_dim)
+    assert tuple(experts.down_proj.shape) == (num_experts, hidden_dim, intermediate_dim)
+
+    expected_gate = experts.gate_up_proj[0, :intermediate_dim, :].clone()
+    expected_up = experts.gate_up_proj[0, intermediate_dim:, :].clone()
+    expected_down = experts.down_proj[0, :, :].clone()
+
+    converted = convert_model(model, cleanup_original=False, max_layers=1)
+    assert converted
+
+    experts = model.model.layers[0].mlp.experts
+    assert isinstance(experts, BailingHybridExperts)
+    assert not hasattr(experts, "gate_up_proj")
+    assert not hasattr(experts, "down_proj")
+    assert experts.forward.func is linear_loop_experts_forward
+
+    containers = [name for name, _ in experts.named_children() if name.isdigit()]
+    assert sorted(containers, key=int) == [str(idx) for idx in range(num_experts)]
+
+    expert0 = getattr(experts, "0")
+    assert isinstance(expert0.gate_proj, nn.Linear)
+    assert isinstance(expert0.up_proj, nn.Linear)
+    assert isinstance(expert0.down_proj, nn.Linear)
+
+    torch.testing.assert_close(expert0.gate_proj.weight, expected_gate)
+    torch.testing.assert_close(expert0.up_proj.weight, expected_up)
+    torch.testing.assert_close(expert0.down_proj.weight, expected_down)
+
+
+def test_bailing_hybrid_split_forward_matches_fused_math():
+    model = BailingHybridForCausalLM(_tiny_bailing_hybrid_config())
+    fused_experts = model.model.layers[0].mlp.experts
+    assert isinstance(fused_experts, BailingHybridExperts)
+
+    hidden_states = torch.randn(5, model.config.hidden_size, dtype=torch.float32)
+    top_k_index = torch.randint(
+        0, model.config.num_local_experts, (hidden_states.size(0), 2)
+    )
+    top_k_weights = torch.rand((hidden_states.size(0), 2), dtype=hidden_states.dtype)
+
+    with torch.no_grad():
+        expected_experts = fused_experts(hidden_states, top_k_index, top_k_weights)
+
+    converted = convert_model(model, cleanup_original=False, max_layers=1)
+    assert converted
+
+    split_experts = model.model.layers[0].mlp.experts
+    _assert_unfused_expert_module(split_experts)
+    with torch.no_grad():
+        actual_experts = split_experts(hidden_states, top_k_index, top_k_weights)
+
+    # The defused linear_loop path should reproduce the original fused experts
+    # math. The full decoder forward is not exercised here because
+    # ``bailing_hybrid``'s delta-attention path calls ``causal_conv1d``, which
+    # requires a CUDA device.
+    torch.testing.assert_close(actual_experts, expected_experts, atol=1e-5, rtol=1e-5)
 
 
 def test_laguna():

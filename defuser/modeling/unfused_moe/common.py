@@ -3,31 +3,22 @@
 # SPDX-License-Identifier: Apache-2.0
 # Contact: qubitium@modelcloud.ai, x.com/qubitium
 
-from collections.abc import Callable
-
 import torch
 from torch import nn
 
 
-def resolve_topk_routing(
-    output: torch.Tensor | tuple[torch.Tensor, torch.Tensor, torch.Tensor],
-    legacy_router: Callable[[torch.Tensor], tuple[torch.Tensor, torch.Tensor]],
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Use routing computed by newer HF gates, or the legacy logits contract."""
-    if isinstance(output, torch.Tensor):
-        return legacy_router(output)
-    if isinstance(output, tuple) and len(output) == 3:
-        _, weights, indices = output
-        if (
-            isinstance(weights, torch.Tensor)
-            and isinstance(indices, torch.Tensor)
-            and weights.shape == indices.shape
-            and indices.dtype == torch.int64
-        ):
-            return indices, weights
-    raise TypeError(
-        "Unsupported router output: expected logits or (logits, weights, indices)"
-    )
+def router_logits_from_output(router_output):
+    """Return raw router logits from a router tensor or the Transformers 5.22 tuple.
+
+    Transformers 5.22 routers return ``(router_logits, topk_weights,
+    topk_indices)``. Defuser keeps its own grouped top-k selection, so it only
+    needs the raw logits; the router's precomputed top-k is intentionally
+    discarded so the routing math stays byte-identical across Transformers
+    versions.
+    """
+    if isinstance(router_output, tuple):
+        return router_output[0]
+    return router_output
 
 
 def run_routed_experts(
