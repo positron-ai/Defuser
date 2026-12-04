@@ -257,8 +257,7 @@ def ergo_experts_forward(
     the weighted sum and keeps the routing weights in their own dtype until the
     final cast; the projections reuse ``linear_loop`` with one route per row and
     unit weights. Route ids at or above ``num_experts`` give zero rows;
-    ``num_experts`` is the expert-parallel sentinel. Split experts run on
-    transposed weight copies, so results can differ from eager's by rounding.
+    ``num_experts`` is the expert-parallel sentinel.
     """
     if top_k_index.size(1) > 1:
         hidden_states = hidden_states.repeat_interleave(top_k_index.size(1), dim=0)

@@ -203,7 +203,6 @@ def _build_model_config(case: dict):
     elif model_type == "deepseek_v32":
         config.mlp_layer_types = ["sparse"] * config.num_hidden_layers
     elif model_type == "ergo":
-        config.layer_types = ["sliding_attention", "full_attention"]
         config.mlp_layer_types = ["sparse"] * config.num_hidden_layers
     elif model_type == "ernie4_5_vl_moe":
         config.text_config.moe_intermediate_size = [32, 32]
