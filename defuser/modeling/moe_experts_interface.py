@@ -251,14 +251,21 @@ def ergo_experts_forward(
     top_k_index: torch.Tensor,
     top_k_weights: torch.Tensor,
 ) -> torch.Tensor:
-    """Forward for defused Ergo experts, matching transformers' eager ``ErgoExperts``.
+    """Forward for defused Ergo experts, following transformers' ``ErgoExperts.forward``.
 
     Ergo experts are ungated (``down_proj(act_fn(up_proj(x)))``) and each routed
     output gets its expert's row of ``post_expert_norm`` before the weighted sum,
     so every route is expanded to its own row first. The routing weights keep
     their own dtype (FP32 from the router) through the sum, which is cast back
     to the input dtype at the end. Index ``num_experts`` is the expert-parallel
-    sentinel: its rows stay zero.
+    sentinel: its rows stay zero. Dtype casts sit where eager's do, but each
+    expert runs as an ``nn.Linear`` on its own transposed copy of the weights,
+    so low-precision results can differ from eager's in the last bits.
+
+    The loop is written out rather than calling ``linear_loop`` with one route
+    per row: at hidden 8192, intermediate 4096, 16 experts, top-k 8 and 512
+    tokens (FP32, CPU) that call, which adds route-sized copies, was 9-13%
+    slower in two runs.
     """
     top_k = top_k_index.size(1)
     if top_k > 1:

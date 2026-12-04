@@ -69,8 +69,8 @@ The package requests `transformers[torch]` so each selected Transformers release
 enforces its own Torch dependency floor. Exact Torch/CUDA builds remain the
 responsibility of environment locks.
 
-Build a wheel with `python -m build --wheel`. The proposed CPU workflow exercises
-the same contracts across five Transformers versions on Python 3.14, serially
-and with eight pytest workers. The Ergo tests run on the 5.25.1 row and skip
-on the others.
+Build a wheel with `python -m build --wheel`. The `Expert Contracts` workflow
+exercises the same contracts across the Transformers versions in its matrix on
+Python 3.14, serially and with eight pytest workers. The Ergo tests run on the
+5.25.1 row and skip on the others.
 Workflow results and local test results have separate validation scopes.
