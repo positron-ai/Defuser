@@ -335,16 +335,19 @@ def test_reports_and_boolean_share_runtime_version_gate(
     version: str,
     expected: bool,
 ) -> None:
-    from defuser.defuser import check_model_compatibility
+    import defuser.defuser as conversion
 
     model = nn.Module()
     model.config = SimpleNamespace(model_type=model_type)
     runtime = importlib.import_module("transformers")
     monkeypatch.setattr(runtime, "__version__", version)
+    # Importing transformers.processing_utils replaces sys.modules["transformers"],
+    # so defuser.defuser may hold the earlier module object.
+    monkeypatch.setattr(conversion.transformers, "__version__", version)
     report = check_compatibility(model)
     assert report.versions["transformers_runtime"] == version
     assert report.compatible is expected
-    assert check_model_compatibility(model) is expected
+    assert conversion.check_model_compatibility(model) is expected
 
 
 def test_unrelated_forward_wrapper_is_not_experts_dispatch() -> None:
