@@ -255,33 +255,23 @@ def ergo_experts_forward(
 
     Ergo experts are ungated (``down_proj(act_fn(up_proj(x)))``) and each routed
     output gets its expert's row of ``post_expert_norm`` before the weighted sum,
-    so every route is expanded to its own row first. The routing weights keep
-    their own dtype (FP32 from the router) through the sum, which is cast back
-    to the input dtype at the end. Index ``num_experts`` is the expert-parallel
-    sentinel: its rows stay zero. Dtype casts sit where eager's do, but each
-    expert runs as an ``nn.Linear`` on its own transposed copy of the weights,
-    so low-precision results can differ from eager's in the last bits.
-
-    The loop is written out rather than calling ``linear_loop`` with one route
-    per row: at hidden 8192, intermediate 4096, 16 experts, top-k 8 and 512
-    tokens (FP32, CPU) that call, which adds route-sized copies, was 9-13%
-    slower in two runs.
+    so every route is expanded to its own row first. The per-expert projections
+    run through ``linear_loop_experts_forward`` with one route per row and unit
+    weights. The routing weights keep their own dtype (FP32 from the router)
+    through the sum, which is cast back to the input dtype at the end. Index
+    ``num_experts`` is the expert-parallel sentinel: its rows stay zero. Dtype
+    casts sit where eager's do, but each expert runs as an ``nn.Linear`` on its
+    own transposed copy of the weights, so low-precision results can differ
+    from eager's in the last bits.
     """
-    top_k = top_k_index.size(1)
-    if top_k > 1:
-        hidden_states = hidden_states.repeat_interleave(top_k, dim=0)
-    expert_ids = top_k_index.reshape(-1)
-    current_hidden_states = torch.zeros_like(hidden_states)
-    for expert_idx in expert_ids.unique().tolist():
-        if expert_idx >= self.num_experts:
-            continue
-        expert_mask = expert_ids == expert_idx
-        expert = getattr(self, str(expert_idx))
-        current_hidden_states[expert_mask] = expert.down_proj(
-            self.act_fn(expert.up_proj(hidden_states[expert_mask]))
-        ).to(current_hidden_states.dtype)
+    if top_k_index.size(1) > 1:
+        hidden_states = hidden_states.repeat_interleave(top_k_index.size(1), dim=0)
+    routes = top_k_index.reshape(-1, 1)
+    current_hidden_states = linear_loop_experts_forward(
+        self, hidden_states, routes, hidden_states.new_ones(routes.shape)
+    )
     current_hidden_states = self.post_expert_norm(
-        current_hidden_states, expert_ids.clamp_max(self.num_experts - 1)
+        current_hidden_states, routes.flatten().clamp_max(self.num_experts - 1)
     )
     current_hidden_states = current_hidden_states.view(*top_k_index.shape, hidden_states.shape[-1])
     final_hidden_states = (current_hidden_states * top_k_weights.unsqueeze(-1)).sum(1)

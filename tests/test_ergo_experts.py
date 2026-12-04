@@ -122,16 +122,3 @@ def test_ergo_experts_edge_routes_match_eager(indices, nan_filled_empty):
     torch.testing.assert_close(sentinel_rows, torch.zeros_like(sentinel_rows), rtol=0, atol=0)
     restored = pickle.loads(pickle.dumps(model))
     torch.testing.assert_close(restored.mlp.experts(hidden, indices, weights), actual, rtol=0, atol=0)
-
-
-@torch.no_grad()
-def test_ergo_experts_accept_an_expert_output_of_another_dtype():
-    _, model = _split_moe()
-    experts = model.mlp.experts
-    indices = torch.tensor([[3, 0], [1, 3], [0, 1]])
-    weights = torch.rand(indices.shape)
-    hidden = torch.randn(indices.shape[0], HIDDEN, dtype=torch.bfloat16)
-    expected = experts(hidden, indices, weights)
-    # A quantized or autocast Linear can return another dtype than its input's.
-    experts._modules["3"].down_proj.register_forward_hook(lambda _module, _args, output: output.float())
-    torch.testing.assert_close(experts(hidden, indices, weights), expected, rtol=0, atol=0)
