@@ -258,11 +258,11 @@ def ergo_experts_forward(
     so every route is expanded to its own row first. The per-expert projections
     run through ``linear_loop_experts_forward`` with one route per row and unit
     weights. The routing weights keep their own dtype (FP32 from the router)
-    through the sum, which is cast back to the input dtype at the end. Index
-    ``num_experts`` is the expert-parallel sentinel: its rows stay zero. Dtype
-    casts sit where eager's do, but each expert runs as an ``nn.Linear`` on its
-    own transposed copy of the weights, so low-precision results can differ
-    from eager's in the last bits.
+    through the sum, which is cast back to the input dtype at the end. Route ids
+    outside ``[0, num_experts)`` give zero rows; ``num_experts`` is the
+    expert-parallel sentinel. Dtype casts sit where eager's do, but each expert
+    runs as an ``nn.Linear`` on its own transposed copy of the weights, so
+    results in any dtype can differ from eager's by rounding.
     """
     if top_k_index.size(1) > 1:
         hidden_states = hidden_states.repeat_interleave(top_k_index.size(1), dim=0)

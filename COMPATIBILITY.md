@@ -47,7 +47,7 @@ The GLM4 MoE and Lite replacements accept legacy logits-only routers and newer
 `(logits, weights, indices)` routers. Newer routing weights and choices are used
 directly. DBRX uses hidden-to-FFN gate/up projections and FFN-to-hidden down
 projections, retaining the input shape. The tests compare native and defused
-outputs using identical weights. Muse Spark and Ergo each keep a dedicated
+outputs using identical weights. Muse Spark and Ergo each have a dedicated
 forward and a BF16/sentinel regression test.
 
 Runtime patching is not transactional: allocation errors or a custom patch error

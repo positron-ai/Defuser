@@ -1,7 +1,6 @@
 # SPDX-FileCopyrightText: 2026 ModelCloud.ai
 # SPDX-License-Identifier: Apache-2.0
 
-import importlib.util
 import pickle
 from copy import deepcopy
 from types import SimpleNamespace
@@ -16,9 +15,8 @@ from defuser.model_registry import MODEL_CONFIG
 from defuser.utils.common import is_version_at_least
 
 pytestmark = pytest.mark.skipif(
-    not is_version_at_least(transformers.__version__, MODEL_CONFIG["ergo"]["min_transformers_version"])
-    or importlib.util.find_spec("transformers.models.ergo") is None,
-    reason="transformers has no ergo model",
+    not is_version_at_least(transformers.__version__, MODEL_CONFIG["ergo"]["min_transformers_version"]),
+    reason="transformers too old for ergo",
 )
 
 HIDDEN = 64
@@ -50,9 +48,10 @@ def _tiny_model() -> nn.Module:
     return model
 
 
+@pytest.fixture(scope="module")
 @torch.no_grad()
-def _split_moe() -> tuple[nn.Module, nn.Module]:
-    """A BF16 Ergo MoE block's eager experts and a converted copy of the block."""
+def split_moe() -> tuple[nn.Module, nn.Module, nn.Module]:
+    """A BF16 Ergo MoE block's eager experts, a converted copy of the block, and that copy after pickling."""
     from transformers.models.ergo.modeling_ergo import ErgoMoE
 
     torch.manual_seed(0)
@@ -65,7 +64,8 @@ def _split_moe() -> tuple[nn.Module, nn.Module]:
     model.config = SimpleNamespace(model_type="ergo")
     model.mlp = deepcopy(native)
     assert convert_model(model)
-    return native.experts, model
+    assert "0" in model.mlp.experts._modules
+    return native.experts, model, pickle.loads(pickle.dumps(model))
 
 
 @pytest.fixture
@@ -111,8 +111,9 @@ def test_ergo_bf16_load_converts_and_matches(tmp_path):
     ids=["top_k_1", "empty_batch", "sentinel"],
 )
 @torch.no_grad()
-def test_ergo_experts_edge_routes_match_eager(indices, nan_filled_empty):
-    native, model = _split_moe()
+def test_ergo_experts_edge_routes_match_eager(indices, split_moe, nan_filled_empty):
+    native, model, restored = split_moe
+    torch.manual_seed(0)
     weights = torch.rand(indices.shape)
     hidden = torch.randn(indices.shape[0], HIDDEN, dtype=torch.bfloat16)
     actual = model.mlp.experts(hidden, indices, weights)
@@ -120,5 +121,4 @@ def test_ergo_experts_edge_routes_match_eager(indices, nan_filled_empty):
     # Index NUM_EXPERTS is the expert-parallel sentinel: a row with only sentinel routes is zero.
     sentinel_rows = actual[(indices == NUM_EXPERTS).all(dim=1)]
     torch.testing.assert_close(sentinel_rows, torch.zeros_like(sentinel_rows), rtol=0, atol=0)
-    restored = pickle.loads(pickle.dumps(model))
     torch.testing.assert_close(restored.mlp.experts(hidden, indices, weights), actual, rtol=0, atol=0)
