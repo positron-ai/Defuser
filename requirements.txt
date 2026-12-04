@@ -4,7 +4,7 @@
 # Contact: qubitium@modelcloud.ai, x.com/qubitium
 pypcre>=0.2.13
 transformers[torch]>=5.3.0
-logbar>=0.4.14
+logbar>=0.4.16
 torch
 packaging
 tqdm

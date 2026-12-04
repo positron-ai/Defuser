@@ -1,6 +1,6 @@
 # Compatibility checks
 
-The `0.0.28+positron.3.dev1` candidate builds on `204a1f04`.
+The `0.0.34+positron.1` build is upstream `v0.0.34` plus this fork's changes.
 It is an experimental artifact, not a published release or a replacement for
 workload qualification.
 
@@ -44,11 +44,13 @@ gate/up/down projections use standard `[expert, out, in]` weights when no
 `is_transposed` flag is present; transposed weights declare that flag as `True`.
 
 The GLM4 MoE and Lite replacements accept legacy logits-only routers and newer
-`(logits, weights, indices)` routers. Newer routing weights and choices are used
-directly. DBRX uses hidden-to-FFN gate/up projections and FFN-to-hidden down
-projections, retaining the input shape. The tests compare native and defused
-outputs using identical weights. Muse Spark and Ergo each have a dedicated
-forward and a BF16/sentinel regression test.
+`(logits, weights, indices)` routers. With group-limited routing
+(`topk_group < n_group`) they can select different experts from Transformers;
+the configuration defaults (`n_group = topk_group = 1`) are not affected. DBRX
+uses hidden-to-FFN gate/up projections and FFN-to-hidden down projections,
+retaining the input shape. The tests compare native and defused outputs using
+identical weights. Muse Spark and Ergo each have a dedicated forward and a
+BF16/sentinel regression test.
 
 Runtime patching is not transactional: allocation errors or a custom patch error
 can leave a partly modified model. Reports include observed changes on such an

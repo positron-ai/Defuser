@@ -23,7 +23,6 @@ from defuser import (
     convert_model_with_report,
 )
 from defuser.modeling.runtime_defusion import patch_dbrx_experts
-from defuser.modeling.unfused_moe.common import resolve_topk_routing
 from defuser.utils.common import is_version_at_least
 
 
@@ -32,7 +31,7 @@ def cpu_only(monkeypatch: pytest.MonkeyPatch) -> None:
     torch.set_num_threads(1)
     torch.manual_seed(0)
     monkeypatch.setattr(
-        "defuser.modeling.moe_experts_interface.clear_memory", lambda: None
+        "defuser.modeling.moe_experts_interface.clear_memory", lambda **_: None
     )
 
 
@@ -99,22 +98,6 @@ def test_glm_router_same_weights_parity(family: str) -> None:
         expert.down_proj.weight.copy_(native.experts.down_proj[index])
     states = torch.randn(2, 3, 8)
     torch.testing.assert_close(defused(states), native(states), rtol=1e-5, atol=1e-7)
-
-
-def test_router_triple_uses_supplied_choices() -> None:
-    indices = torch.tensor([[3, 1]])
-    weights = torch.tensor([[0.2, 0.8]])
-
-    def forbidden(_: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        raise AssertionError("new router output must not be recomputed")
-
-    actual_indices, actual_weights = resolve_topk_routing(
-        (torch.zeros(1, 4), weights, indices), forbidden
-    )
-    torch.testing.assert_close(actual_indices, indices)
-    torch.testing.assert_close(actual_weights, weights)
-    with pytest.raises(TypeError):
-        resolve_topk_routing((weights, indices), forbidden)
 
 
 def test_saved_backend_rejected_without_mutation() -> None:

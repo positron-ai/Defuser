@@ -35,7 +35,7 @@ from torch import nn
 
 from defuser.model_registry import MODEL_CONFIG, PATCH
 from defuser.utils.common import ModuleNameFilter, compile_module_name_filter, is_within_max_layers, matches_module_name_filter
-from defuser.utils.device import clear_memory, to_meta
+from defuser.utils.device import clear_memory, model_accelerator_devices, to_meta
 
 from defuser import DEBUG_ON
 
@@ -1013,6 +1013,7 @@ def prepare_model_for_moe_quantization(
 
     if unfused_modules:
         if DEBUG_ON: logger.info(f"[MoE Prep] Unfused {len(unfused_modules)} MOE experts modules")
-        clear_memory()
+        # Only flush devices this model occupies; a CPU/meta model touches no accelerator.
+        clear_memory(device_list=model_accelerator_devices(model))
 
     return unfused_modules

@@ -16,8 +16,30 @@ class PATCH(str, Enum):
 
 
 MODEL_CONFIG = {
+    "aria_text": {"min_transformers_version": "5.25.1"},
+    "axk1": {"min_transformers_version": "5.25.1"},
+    "beam": {"min_transformers_version": "5.25.1"},
+    "mellum": {"min_transformers_version": "5.25.1"},
+    "afmoe": {
+        "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
+        PATCH.EXPERTS_DEFUSE: [
+            {
+                "module_class": "transformers.models.afmoe.modeling_afmoe.AfmoeExperts",
+                "forward_impl": "linear_loop",
+            }
+        ],
+    },
     "axk2": {
         "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
+    },
+    "bailing_hybrid": {
+        "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
+        PATCH.EXPERTS_DEFUSE: [
+            {
+                "module_class": "transformers.models.bailing_hybrid.modeling_bailing_hybrid.BailingHybridExperts",
+                "forward_impl": "linear_loop",
+            }
+        ],
     },
     "cohere2_moe": {
         "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
@@ -33,6 +55,18 @@ MODEL_CONFIG = {
     },
     "inkling_mm_model": {
         "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
+    },
+    "inkling2_loop": {
+        "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
+        PATCH.EXPERTS_DEFUSE: [
+            {
+                # Inkling 2 Mini keeps routed experts as 3-D gate_up_proj /
+                # down_proj parameters. Expand them into per-expert Linear
+                # modules so quantizers can discover and quantize each expert.
+                "module_class": "transformers.models.inkling2_loop.modeling_inkling2_loop.Inkling2LoopExperts",
+                "forward_impl": "linear_loop",
+            }
+        ],
     },
     "deepseek_v3": {
         "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
@@ -84,6 +118,18 @@ MODEL_CONFIG = {
     },
     "flex_olmo": {
         "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
+    },
+    "flint": {
+        "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
+        PATCH.EXPERTS_DEFUSE: [
+            {
+                # Flint keeps gate/up and down projections as 3-D expert
+                # parameters. Expand them into per-expert Linear modules so
+                # GPTQModel can discover and quantize every routed expert.
+                "module_class": "transformers.models.flint.modeling_flint.FlintExperts",
+                "forward_impl": "linear_loop",
+            }
+        ],
     },
     "glm": {
         "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
@@ -274,6 +320,9 @@ MODEL_CONFIG = {
     "granitemoehybrid": {
         "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
     },
+    "granitemoe_swa": {
+        "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
+    },
     "granitemoeshared": {
         "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
     },
@@ -287,6 +336,16 @@ MODEL_CONFIG = {
         "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
     },
     "jetmoe": {
+        "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
+    },
+    # Native Transformers MoE backbones whose fused 3-D expert tensors the
+    # generic experts pass already splits. Registering them lets
+    # ``convert_model()`` report the conversion instead of returning False and
+    # leaving routed experts fused.
+    "kimi_k25": {
+        "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
+    },
+    "kimi_linear": {
         "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
     },
     "laguna": {
@@ -314,6 +373,9 @@ MODEL_CONFIG = {
         "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
     },
     "longcat_flash": {
+        "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
+    },
+    "mimo_v2_flash": {
         "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
     },
     "minimax": {
@@ -357,6 +419,42 @@ MODEL_CONFIG = {
         "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
     },
     "solar_open2": {
+        "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
+    },
+    "unlimited_ocr": {
+        "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
+    },
+    "hy_v4": {
+        "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
+    },
+    "hy_v4_vl": {
+        "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
+    },
+    "hy_v4_vl_text": {
+        "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
+    },
+    "inkling2": {
+        "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
+    },
+    "inkling2_text": {
+        "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
+    },
+    "inkling2_loop_text": {
+        "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
+    },
+    "minimax_m3_vl_text": {
+        "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
+    },
+    "dots3_note": {
+        "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
+    },
+    "dots3_note_text": {
+        "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
+    },
+    "inkling_text": {
+        "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
+    },
+    "zaya": {
         "min_transformers_version": MIN_SUPPORTED_TRANSFORMERS_VERSION,
     },
     "zamba2": {
