@@ -1,6 +1,6 @@
 # Compatibility checks
 
-The `0.0.28+positron.3.dev0` candidate builds on `204a1f04`.
+The `0.0.28+positron.3.dev1` candidate builds on `204a1f04`.
 It is an experimental artifact, not a published release or a replacement for
 workload qualification.
 
@@ -71,6 +71,6 @@ responsibility of environment locks.
 
 Build a wheel with `python -m build --wheel`. The `Expert Contracts` workflow
 exercises the same contracts across the Transformers versions in its matrix on
-Python 3.14, serially and with eight pytest workers. The Ergo tests run on the
-5.25.1 row and skip on the others.
+Python 3.14, serially and with eight pytest workers. The Ergo tests skip below
+Transformers 5.25.0.
 Workflow results and local test results have separate validation scopes.
