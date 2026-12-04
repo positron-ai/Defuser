@@ -259,7 +259,7 @@ def ergo_experts_forward(
     run through ``linear_loop_experts_forward`` with one route per row and unit
     weights. The routing weights keep their own dtype (FP32 from the router)
     through the sum, which is cast back to the input dtype at the end. Route ids
-    outside ``[0, num_experts)`` give zero rows; ``num_experts`` is the
+    at or above ``num_experts`` give zero rows; ``num_experts`` is the
     expert-parallel sentinel. Dtype casts sit where eager's do, but each expert
     runs as an ``nn.Linear`` on its own transposed copy of the weights, so
     results in any dtype can differ from eager's by rounding.
